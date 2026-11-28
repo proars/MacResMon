@@ -2,20 +2,31 @@ import Foundation
 import MonitorCore
 
 /// Runs a macOS command and returns its stdout ("" on failure or timeout).
+/// Both pipe ends are closed explicitly: the sampler threads are long-lived detached threads whose
+/// autorelease pool never drains, so leaving the close to deallocation leaked pipe descriptors
+/// (thousands over a day), which exhausted the kernel's pipe memory and shrank every new pipe on
+/// the Mac to 512 bytes, hanging other programs that write to pipes.
 func run(_ path: String, _ args: [String], timeout: TimeInterval = 4) -> String {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: path)
-    p.arguments = args
-    let out = Pipe()
-    p.standardOutput = out
-    p.standardError = FileHandle.nullDevice
-    do { try p.run() } catch { return "" }
-    let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    killer.cancel()
-    return String(decoding: data, as: UTF8.self)
+    autoreleasepool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        let out = Pipe()
+        defer {
+            try? out.fileHandleForReading.close()
+            try? out.fileHandleForWriting.close()
+        }
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return "" }
+        try? out.fileHandleForWriting.close()  // the child holds its copy; EOF arrives when it exits
+        let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        killer.cancel()
+        return String(decoding: data, as: UTF8.self)
+    }
 }
 
 /// Collects everything the dashboard shows: macmon frames (CPU/GPU/power/temps/fans/memory) from a
@@ -119,6 +130,8 @@ final class Sampler {
             do { try p.run() } catch { setError("macmon failed to start: \(error.localizedDescription)"); Thread.sleep(forTimeInterval: 5); continue }
             p.waitUntilExit()
             out.fileHandleForReading.readabilityHandler = nil
+            try? out.fileHandleForReading.close()
+            try? out.fileHandleForWriting.close()
             lock.lock(); let intended = restartingMacmon; lock.unlock()
             if !stopped && !intended { setError("macmon stopped; restarting…"); Thread.sleep(forTimeInterval: 2) }
         }
@@ -130,7 +143,7 @@ final class Sampler {
         var last: (net: (rx: Double, tx: Double), io: (read: Double, write: Double), t: Int64)?
         let network = NetworkCounter()
         var lastProcs: Int64 = 0, lastBattery: Int64 = 0, lastDisk: Int64 = 0
-        while !stopped {
+        while !stopped { autoreleasepool {
             // Rates: every refresh interval, from counters read directly (no processes spawned).
             let t = nowMs()
             let net = network.read()
@@ -162,7 +175,7 @@ final class Sampler {
             }
             let spent = Double(nowMs() - t) / 1000
             Thread.sleep(forTimeInterval: max(0.05, interval - spent))
-        }
+        } }
     }
 }
 
