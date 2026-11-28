@@ -5,6 +5,7 @@ import AppKit
 //   MacResMon                              normal run
 //   MacResMon --screenshot FILE            save a PNG of the window after a few seconds, then quit
 //   MacResMon --screenshot-settings FILE   save a PNG of the Settings window, then quit
+//   MacResMon --screenshot-about FILE      save a PNG of the About panel, then quit
 //   MacResMon --dump-status                print the menu-bar title and menu rows, then quit
 //   MacResMon --background                 start like a login item: menu-bar item only, no window, no Dock icon
 
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         statusBar.onShowWindow = { [weak self] in self?.showWindow() }
         statusBar.onSettings = { [weak self] in self?.showSettings() }
+        statusBar.onAbout = { [weak self] in self?.showAbout() }
         Notifier.shared.start()
         monitor.onEvent = { [host] type, json in host.emit(type, json) }
         monitor.wantsWeb = { [weak self] in self?.webVisible ?? true }
@@ -69,6 +71,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let args = CommandLine.arguments
         func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } }
+        if let file = value("--screenshot-about") {
+            showAbout()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                // The standard About panel is the only visible window the app did not create itself.
+                if let panel = NSApp.windows.first(where: { $0.isVisible && $0 is NSPanel }), let v = panel.contentView,
+                   let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+                }
+                NSApp.terminate(nil)
+            }
+            return
+        }
         if let file = value("--screenshot-settings") {
             showSettings()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [settings] in
@@ -105,6 +120,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showSettings() { settings.show() }
 
+    /// The app version from Info.plist (build.sh writes package.json's version there); "dev" for `swift run`.
+    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev" }
+
+    /// The standard About panel: icon, name, version, and the credits (macmon, license, project page).
+    func showAbout() {
+        let credits = NSMutableAttributedString(string: "Sensor data from macmon by vladkens (MIT).\nReleased under the MIT License.\n",
+                                                attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                                                             .foregroundColor: NSColor.secondaryLabelColor])
+        credits.append(NSAttributedString(string: "github.com/proars/MacResMon",
+                                          attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                                                       .link: URL(string: "https://github.com/proars/MacResMon")!]))
+        let centered = NSMutableParagraphStyle(); centered.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
+        NSApp.activate(ignoringOtherApps: true)   // from the menu-bar item the app may have no window or Dock icon: bring the panel to the front
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationVersion: "Version \(Self.version)",
+            .version: "",   // CFBundleVersion equals the version: hide the "(0.1.2)" repeat
+            .credits: credits,
+        ])
+    }
+
     /// The red close button: with "Keep running in the menu bar" on (and the item shown) the window and the Dock icon go away
     /// and the app keeps monitoring from the menu bar; otherwise closing behaves as usual (the app quits or stays in the Dock).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -128,6 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem(); main.addItem(appItem)
         let app = NSMenu(); appItem.submenu = app
+        app.addItem(withTitle: "About MacResMon", action: #selector(openAbout), keyEquivalent: "").target = self
+        app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Quit MacResMon", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -147,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func reload() { host.installHub(); host.webView.reload() }
     @objc func openSettings() { showSettings() }
+    @objc func openAbout() { showAbout() }
 }
 
 // Quit cleanly on SIGTERM / SIGINT too (applicationWillTerminate stops the macmon child process).

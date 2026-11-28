@@ -21,13 +21,15 @@ final class StatusBar: NSObject {
     private var blinkUntil = Date.distantPast
     var onShowWindow: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onAbout: (() -> Void)?
 
     override init() {
         super.init()
         // The actions come first (Open is the first thing a click on the menu-bar item is for), then the live rows.
         let open = NSMenuItem(title: "Open MacResMon", action: #selector(showWindow), keyEquivalent: "o"); open.target = self
         let prefs = NSMenuItem(title: "Settings…", action: #selector(settings), keyEquivalent: ","); prefs.target = self
-        menu.addItem(open); menu.addItem(prefs)
+        let about = NSMenuItem(title: "About MacResMon", action: #selector(showAbout), keyEquivalent: ""); about.target = self
+        menu.addItem(open); menu.addItem(prefs); menu.addItem(about)
         menu.addItem(.separator())
         for _ in 0..<6 { let m = NSMenuItem(); m.isEnabled = false; lines.append(m); menu.addItem(m) }
         alertItem.isEnabled = false
@@ -41,6 +43,7 @@ final class StatusBar: NSObject {
 
     @objc private func showWindow() { onShowWindow?() }
     @objc private func settings() { onSettings?() }
+    @objc private func showAbout() { onAbout?() }
     @objc private func prefsChanged() { applyVisibility(); if let l = live { update(l) } }
 
     private func applyVisibility() {

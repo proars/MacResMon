@@ -32,7 +32,7 @@ docs/     README screenshots (demo readings, not real data) and these notes
 | `node rendercheck.mjs` | renders every component server-side as a smoke test |
 | `npm run native:icon` | redraws the app icon |
 
-Checks without looking at the screen: run the app binary with `--screenshot FILE` (PNG of the window), `--screenshot-settings FILE` or `--dump-status` (prints the menu-bar title and rows); `--background` starts it like a login item. Environment variables: `MACMON_BIN` (path to macmon) and `MONITOR_DIST` (path to a built interface).
+Checks without looking at the screen: run the app binary with `--screenshot FILE` (PNG of the window), `--screenshot-settings FILE`, `--screenshot-about FILE` (PNG of the About panel) or `--dump-status` (prints the menu-bar title and rows); `--background` starts it like a login item. Environment variables: `MACMON_BIN` (path to macmon) and `MONITOR_DIST` (path to a built interface).
 
 ## Building
 
